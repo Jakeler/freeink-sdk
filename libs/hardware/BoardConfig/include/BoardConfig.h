@@ -46,6 +46,9 @@
 #ifndef FREEINK_DEVICE_LILYGO
 #define FREEINK_DEVICE_LILYGO 0
 #endif
+#ifndef FREEINK_DEVICE_LILYGO_EPD47
+#define FREEINK_DEVICE_LILYGO_EPD47 0
+#endif
 #ifndef FREEINK_DEVICE_M5PAPER
 #define FREEINK_DEVICE_M5PAPER 0
 #endif
@@ -55,17 +58,18 @@
 
 // --- 2) Coherence: exactly one MCU family, at least one device ---------------
 #if !(FREEINK_DEVICE_X4 || FREEINK_DEVICE_X3 || FREEINK_DEVICE_M5 || FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_DELINK || \
-      FREEINK_DEVICE_LILYGO || FREEINK_DEVICE_M5PAPER || FREEINK_DEVICE_STICKY)
+      FREEINK_DEVICE_LILYGO || FREEINK_DEVICE_LILYGO_EPD47 || FREEINK_DEVICE_M5PAPER || FREEINK_DEVICE_STICKY)
 #error \
-    "FreeInk: no device selected. Pass at least one -DFREEINK_DEVICE_<NAME> (X4, X3, M5, MURPHY, DELINK, LILYGO, M5PAPER, STICKY) in your build env — see platformio.sample.ini."
+    "FreeInk: no device selected. Pass at least one -DFREEINK_DEVICE_<NAME> (X4, X3, M5, MURPHY, DELINK, LILYGO, LILYGO_EPD47, M5PAPER, STICKY) in your build env — see platformio.sample.ini."
 #endif
 // Each device belongs to one MCU family; a binary targets exactly one. X3/X4 are
 // ESP32-C3; M5 PaperColor/Murphy/de-link/LilyGo are ESP32-S3; M5Paper v1.1 is the
 // classic ESP32 (ESP32-D0WDQ6). The three families differ in deep-sleep wakeup,
 // SPI peripheral count, and toolchain, so they never share a binary.
 #define FREEINK_MCU_C3 (FREEINK_DEVICE_X3 || FREEINK_DEVICE_X4)
-#define FREEINK_MCU_S3 \
-  (FREEINK_DEVICE_M5 || FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_DELINK || FREEINK_DEVICE_LILYGO || FREEINK_DEVICE_STICKY)
+#define FREEINK_MCU_S3                                                                             \
+  (FREEINK_DEVICE_M5 || FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_DELINK || FREEINK_DEVICE_LILYGO || \
+   FREEINK_DEVICE_LILYGO_EPD47 || FREEINK_DEVICE_STICKY)
 #define FREEINK_MCU_ESP32 (FREEINK_DEVICE_M5PAPER)
 #if (FREEINK_MCU_C3 + FREEINK_MCU_S3 + FREEINK_MCU_ESP32) != 1
 #error \
@@ -104,8 +108,9 @@
 #else
 #define FREEINK_DRIVER_UC8253_MURPHY 0
 #endif
-// LilyGo T5 S3: raw-parallel ED047TC1 via LovyanGFX (M5GFX). External-bus driver.
-#if FREEINK_DEVICE_LILYGO
+// LilyGo T5 S3 (Pro and non-Pro EPD47 v2.4): raw-parallel ED047TC1 via LovyanGFX
+// (M5GFX). External-bus driver.
+#if FREEINK_DEVICE_LILYGO || FREEINK_DEVICE_LILYGO_EPD47
 #define FREEINK_DRIVER_LGFX_EPD 1
 #else
 #define FREEINK_DRIVER_LGFX_EPD 0
@@ -120,8 +125,9 @@
 
 // --- 4) Derive default capabilities (override with -DFREEINK_CAP_*=0/1) -------
 #ifndef FREEINK_CAP_TOUCH
-#define FREEINK_CAP_TOUCH \
-  (FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_LILYGO || FREEINK_DEVICE_M5PAPER || FREEINK_DEVICE_STICKY)
+#define FREEINK_CAP_TOUCH                                                                                     \
+  (FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_LILYGO || FREEINK_DEVICE_LILYGO_EPD47 || FREEINK_DEVICE_M5PAPER || \
+   FREEINK_DEVICE_STICKY)
 #endif
 #ifndef FREEINK_CAP_FRONTLIGHT
 #define FREEINK_CAP_FRONTLIGHT (FREEINK_DEVICE_DELINK || FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_LILYGO)
@@ -222,7 +228,7 @@
 #define FREEINK_LOG_TRANSPORT_USB_CDC_WRITE 1
 #define FREEINK_LOG_TRANSPORT_ROM_PRINTF 2
 #ifndef FREEINK_LOG_TRANSPORT
-#if FREEINK_DEVICE_LILYGO
+#if FREEINK_DEVICE_LILYGO || FREEINK_DEVICE_LILYGO_EPD47
 #define FREEINK_LOG_TRANSPORT FREEINK_LOG_TRANSPORT_USB_CDC_WRITE
 #elif FREEINK_DEVICE_STICKY
 #define FREEINK_LOG_TRANSPORT FREEINK_LOG_TRANSPORT_ROM_PRINTF
@@ -245,6 +251,7 @@ enum class Board : uint8_t {
   LilyGoT5S3,
   M5PaperV11,
   Sticky,
+  LilyGoT5Epd47,
 };
 
 // How the board reports button presses.
@@ -489,8 +496,17 @@ constexpr TouchConfig NO_TOUCH = {TouchController::None,
 // portrait 540x960 frame on the landscape 960x540 panel, so swap axes into the
 // panel-native display frame before app-level orientation mapping.
 constexpr TouchConfig LILYGO_T5_PRO_GT911 = {
-    TouchController::Gt911, 39, 40, 3, 9, 0x5D, 0, 959, 0, 539, false, 0x14, false, true, PIN_UNASSIGNED, true,
-    false, true};  // powerEnable, swapXY=true, flipX=false, flipY=true
+    TouchController::Gt911, 39,   40,    3,   9, 0x5D, 0, 959, 0, 539, false, 0x14, false, true,
+    PIN_UNASSIGNED,         true, false, true};  // powerEnable, swapXY=true, flipX=false, flipY=true
+
+// LilyGo T5 ePaper 4.7 S3 v2.4 (non-Pro) GT911 (shared I2C with the PCF8563 RTC).
+// The GT911 reset line (T_RST) is not routed to the MCU, so the driver relies on
+// the reset-less probe path (proven on M5Paper). Tap synthesizes CONFIRM: the
+// board has a single physical user key, so touch is the primary input. Axis
+// mapping mirrors the Pro (same panel/digitizer family) — verify at bring-up.
+constexpr TouchConfig LILYGO_EPD47_GT911 = {
+    TouchController::Gt911, 18,   17,    47,  PIN_UNASSIGNED, 0x5D, 0, 959, 0, 539, true, 0x14, false, true,
+    PIN_UNASSIGNED,         true, false, true};  // synthesizeConfirm, powerEnable, swapXY=true, flipX=false, flipY=true
 constexpr FrontlightConfig NO_FRONTLIGHT = {PIN_UNASSIGNED, 0, 0, true};
 constexpr AudioConfig NO_AUDIO = {AudioOutput::None,
                                   PIN_UNASSIGNED,
@@ -536,9 +552,18 @@ constexpr AudioConfig M5_PAPERCOLOR_AUDIO = {
 // Sticky has no output codec (PDM mic in only) — just the LEDC buzzer on GPIO48,
 // driven by the Buzzer lib. output=None so hasAudio() stays false; the buzzer
 // field carries the tone pin (mirrors how MURPHY_AUDIO carries its buzzer).
-constexpr AudioConfig STICKY_AUDIO = {AudioOutput::None,    PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED,
-                                      PIN_UNASSIGNED,       PIN_UNASSIGNED, true,           PIN_UNASSIGNED,
-                                      PIN_UNASSIGNED,       PIN_UNASSIGNED, 0,              48};
+constexpr AudioConfig STICKY_AUDIO = {AudioOutput::None,
+                                      PIN_UNASSIGNED,
+                                      PIN_UNASSIGNED,
+                                      PIN_UNASSIGNED,
+                                      PIN_UNASSIGNED,
+                                      PIN_UNASSIGNED,
+                                      true,
+                                      PIN_UNASSIGNED,
+                                      PIN_UNASSIGNED,
+                                      PIN_UNASSIGNED,
+                                      0,
+                                      48};
 constexpr DisplayOrientation NO_FLIP = {false, false};   // native scan
 constexpr DisplayOrientation ROTATE_180 = {true, true};  // upside-down mount
 constexpr DisplayOrientation MIRROR_X = {true, false};   // horizontal mirror
@@ -671,7 +696,7 @@ constexpr BoardProfile DE_LINK = {Board::DeLink,
                                   // the wiring is in the sdmmc field below. These SPI sd pins are unused.
                                   {39, 38, 40, 41, PIN_UNASSIGNED, true, 0},
                                   {0, 1, 2, 3, 4, 5, 3, true},  // power button active-HIGH (INPUT_PULLDOWN) on de-link
-                                  4,  // batteryAdc GPIO4
+                                  4,                            // batteryAdc GPIO4
                                   PIN_UNASSIGNED,
                                   2.0f,
                                   PIN_UNASSIGNED,
@@ -721,6 +746,50 @@ constexpr BoardProfile LILYGO_T5S3 = {
     NO_MIC,
     NO_SENSORS,
     1.2f};  // uiScale: 4.7" 960x540 touch (~234 PPI) — finger-sized chrome, like Sticky
+
+// --- LilyGo T5 ePaper 4.7 S3 v2.4 (non-Pro, "EPD47") — ESP32-S3 ---------------
+// Same ED047TC1 960x540 raw parallel panel as the Pro, but a much simpler power
+// topology: no TPS65185 PMIC and no PCA9535 expander. An LT1945 boost + linear
+// regulators generate the waveform rails, gated by a 74HCT4094 shift register
+// (DATA=13 CLK=12 STR=0) that also holds the panel's static MODE/OE lines. The
+// v2.4 revision routes the two fast timing lines to direct GPIOs via 0R resistors
+// (LE=48, STV=45), which is what lets LovyanGFX's Bus_EPD drive this board — the
+// board-support lib (BoardT5Epd47) injects the shift-register power hooks through
+// LgfxEpdConfig::power. Earlier revisions (v2.3) keep LE/STV behind the shift
+// register and are NOT supported by this profile.
+// The single user key (GPIO21, RTC-capable) doubles as BTN_DOWN (nav-next /
+// page-forward) and BTN_POWER (hold-to-sleep + deep-sleep wake), the same
+// dual-role pattern as Sticky/M5Paper; tap synthesizes CONFIRM. GPIO0 (BOOT) is
+// the 74HCT4094 strobe and is never a runtime input. Battery is a plain ADC
+// divider on GPIO14 (HX6610S charger, no I2C). The PCF8563 RTC address is
+// recorded on the touch bus; CAP_RTC stays opt-in.
+constexpr BoardProfile LILYGO_T5_EPD47 = {
+    Board::LilyGoT5Epd47,
+    "lilygo_t5_epd47",
+    InputStyle::DigitalButtons,
+    DisplayController::LgfxEpd,
+    960,
+    540,
+    {PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED,
+     PIN_UNASSIGNED},                            // no SPI display pins: parallel bus lives in LgfxEpdConfig
+    0,                                           // displaySpiHz n/a (external bus)
+    {11, 16, 15, 42, PIN_UNASSIGNED, false, 0},  // SD over SPI: SCLK11 MISO16 MOSI15 CS42
+    {PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, 21, 21,
+     false},  // KEY (GPIO21) = down + power, active-low
+    14,       // batteryAdc: GPIO14 behind a divider
+    PIN_UNASSIGNED,
+    2.0f,  // assumed 100k/100k divider — verify against a meter at bring-up
+    PIN_UNASSIGNED,
+    LILYGO_EPD47_GT911,
+    NO_FRONTLIGHT,
+    NO_AUDIO,
+    NO_LEDS,
+    NO_FLIP,
+    NO_SDMMC,
+    NO_GAUGE,
+    NO_MIC,
+    {18, 17, 400000, 0x51, 0, 0, 0},  // PCF8563 RTC (0x51) on the touch bus
+    1.2f};                            // uiScale: same 4.7" 960x540 ~234 PPI touch class as the Pro
 
 // --- M5Paper v1.1 4.7" (ED047TC1 behind an IT8951E controller) — ESP32 --------
 // 540x960 16-gray panel driven through an IT8951E timing controller over SPI
@@ -773,7 +842,7 @@ constexpr BoardProfile M5PAPER_V11 = {
     // flipY=true keeps the back gesture upright (silicon (0,0) = physical top-left, from the
     // working back-gesture corner); flipX=false (X was never mirrored).
     {TouchController::Gt911, 21, 22, 36, PIN_UNASSIGNED, 0x5D, 0, 959, 0, 539, false, 0x14, false,
-     true,  // gt911CoordsAtByte0: reports coords at byte 0 (no track-id) on M5Paper
+     true,                                // gt911CoordsAtByte0: reports coords at byte 0 (no track-id) on M5Paper
      PIN_UNASSIGNED, true, false, true},  // powerEnable, swapXY=true, flipX=false, flipY=true
     NO_FRONTLIGHT,
     NO_AUDIO,
@@ -861,14 +930,15 @@ constexpr uint32_t cmax(uint32_t a, uint32_t b) { return a > b ? a : b; }
 constexpr uint32_t panelBytes(const BoardProfile& p) {
   return static_cast<uint32_t>(p.displayWidth / 8) * p.displayHeight;
 }
-constexpr uint32_t MAX_FRAMEBUFFER_BYTES = cmax(
-    cmax(cmax(FREEINK_DEVICE_X4 ? panelBytes(XTEINK_X4) : 0u, FREEINK_DEVICE_X3 ? panelBytes(XTEINK_X3) : 0u),
-         cmax(FREEINK_DEVICE_M5 ? panelBytes(M5STACK_PAPER_COLOR) : 0u,
-              FREEINK_DEVICE_MURPHY ? panelBytes(MURPHY_M3) : 0u)),
-    cmax(cmax(cmax(FREEINK_DEVICE_DELINK ? panelBytes(DE_LINK) : 0u,
-                   FREEINK_DEVICE_LILYGO ? panelBytes(LILYGO_T5S3) : 0u),
-              FREEINK_DEVICE_M5PAPER ? panelBytes(M5PAPER_V11) : 0u),
-         FREEINK_DEVICE_STICKY ? panelBytes(STICKY) : 0u));
+constexpr uint32_t MAX_FRAMEBUFFER_BYTES =
+    cmax(cmax(cmax(FREEINK_DEVICE_X4 ? panelBytes(XTEINK_X4) : 0u, FREEINK_DEVICE_X3 ? panelBytes(XTEINK_X3) : 0u),
+              cmax(FREEINK_DEVICE_M5 ? panelBytes(M5STACK_PAPER_COLOR) : 0u,
+                   FREEINK_DEVICE_MURPHY ? panelBytes(MURPHY_M3) : 0u)),
+         cmax(cmax(cmax(FREEINK_DEVICE_DELINK ? panelBytes(DE_LINK) : 0u,
+                        FREEINK_DEVICE_LILYGO ? panelBytes(LILYGO_T5S3) : 0u),
+                   cmax(FREEINK_DEVICE_LILYGO_EPD47 ? panelBytes(LILYGO_T5_EPD47) : 0u,
+                        FREEINK_DEVICE_M5PAPER ? panelBytes(M5PAPER_V11) : 0u)),
+              FREEINK_DEVICE_STICKY ? panelBytes(STICKY) : 0u));
 
 // Compile-time default device — the profile ACTIVE starts as. With a single
 // device in the build this is the only device; with several same-MCU devices it
@@ -881,6 +951,8 @@ constexpr BoardProfile DEFAULT_DEVICE = MURPHY_M3;
 constexpr BoardProfile DEFAULT_DEVICE = DE_LINK;
 #elif FREEINK_DEVICE_LILYGO
 constexpr BoardProfile DEFAULT_DEVICE = LILYGO_T5S3;
+#elif FREEINK_DEVICE_LILYGO_EPD47
+constexpr BoardProfile DEFAULT_DEVICE = LILYGO_T5_EPD47;
 #elif FREEINK_DEVICE_M5PAPER
 constexpr BoardProfile DEFAULT_DEVICE = M5PAPER_V11;
 #elif FREEINK_DEVICE_STICKY
@@ -930,6 +1002,11 @@ inline bool selectDevice(Board which) {
 #if FREEINK_DEVICE_LILYGO
     case Board::LilyGoT5S3:
       ACTIVE = LILYGO_T5S3;
+      return true;
+#endif
+#if FREEINK_DEVICE_LILYGO_EPD47
+    case Board::LilyGoT5Epd47:
+      ACTIVE = LILYGO_T5_EPD47;
       return true;
 #endif
 #if FREEINK_DEVICE_M5PAPER
