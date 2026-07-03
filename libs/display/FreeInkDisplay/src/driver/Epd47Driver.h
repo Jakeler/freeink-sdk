@@ -42,6 +42,10 @@ class Epd47Driver : public PanelDriver {
   // displayGray combines them with the B/W base into a 4-bpp frame for the
   // vendor library's grayscale draw.
   bool supportsStripGrayscale() const override { return true; }
+  // This panel has no on-glass controller RAM: displayGray() clears and composites
+  // the whole frame itself, so the app's pre-grayscale BW panel refresh is a
+  // redundant extra full-screen flash. Opt out of it.
+  bool grayscaleNeedsBwPrime() const override { return false; }
   void copyGrayscaleLsb(EpdBus& bus, const uint8_t* lsb) override;
   void copyGrayscaleMsb(EpdBus& bus, const uint8_t* msb) override;
   void writeGrayscalePlaneStrip(EpdBus& bus, GrayPlane plane, const uint8_t* rows, uint16_t yStart,

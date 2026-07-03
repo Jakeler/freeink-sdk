@@ -300,6 +300,8 @@ void FreeInkDisplay::writeGrayscalePlaneStrip(GrayPlane plane, const uint8_t* ro
 
 bool FreeInkDisplay::supportsStripGrayscale() const { return _driver && _driver->supportsStripGrayscale(); }
 
+bool FreeInkDisplay::grayscaleNeedsBwPrime() const { return !_driver || _driver->grayscaleNeedsBwPrime(); }
+
 #ifdef EINK_DISPLAY_SINGLE_BUFFER_MODE
 void FreeInkDisplay::cleanupGrayscaleBuffers(const uint8_t* bwBuffer) {
   _driver->cleanupGrayscaleBuffers(_bus, bwBuffer);

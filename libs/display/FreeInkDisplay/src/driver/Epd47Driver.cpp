@@ -206,7 +206,12 @@ void Epd47Driver::displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, cons
   if (!g_staging) return;
   fillStagingGray(fb);  // combine base + LSB/MSB planes -> 4-level gray
   ensurePower(true);
-  epd_clear();  // grayscale needs a clean white base
+  // Sole deghost of the page turn: grayscaleNeedsBwPrime() is false, so the app
+  // skips the pre-grayscale BW panel refresh and this is the only clear before
+  // the draw. Two full-strength cycles fully deghost a whole-page change while
+  // halving the visible flashing vs epd_clear()'s 4 cycles; bump to epd_clear()
+  // if ghosting appears on high-contrast page transitions.
+  epd_clear_area_cycles(epd_full_screen(), 2, 50);
   drawStaging(BLACK_ON_WHITE);
   if (turnOff) ensurePower(false);
 #else

@@ -90,6 +90,9 @@ class FreeInkDisplay {
   enum GrayPlane { GRAY_PLANE_LSB, GRAY_PLANE_MSB };
   void writeGrayscalePlaneStrip(GrayPlane plane, const uint8_t* rows, uint16_t yStart, uint16_t numRows);
   bool supportsStripGrayscale() const;
+  // True when the grayscale pass needs a preceding BW display() to prime the
+  // panel (on-glass controllers); false for self-clearing controller-less panels.
+  bool grayscaleNeedsBwPrime() const;
 #ifdef EINK_DISPLAY_SINGLE_BUFFER_MODE
   void cleanupGrayscaleBuffers(const uint8_t* bwBuffer);
 #endif

@@ -57,6 +57,12 @@ class PanelDriver {
 
   // --- grayscale (dual-plane LSB/MSB) ---
   virtual bool supportsStripGrayscale() const { return false; }
+  // True when the grayscale pass relies on a preceding BW display() to prime the
+  // panel: controllers with on-glass RAM (SSD1677/X4, UC8253/X3) need the BW
+  // frame loaded so the grayscale overlay differentiates against it. Controller-
+  // less panels whose displayGray() fully clears and composites on their own
+  // (EPD47) return false, letting the app skip the redundant BW panel refresh.
+  virtual bool grayscaleNeedsBwPrime() const { return true; }
   // Display `fb` as the base frame for a grayscale overlay that follows.
   // X3 runs the OEM pipeline (the "AA-pre-BW(mid)" bank as a differential
   // base update with calibrated drives); panels without a dedicated base
