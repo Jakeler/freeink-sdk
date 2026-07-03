@@ -513,12 +513,15 @@ constexpr TouchConfig LILYGO_T5_PRO_GT911 = {
 
 // LilyGo T5 ePaper 4.7 S3 v2.4 (non-Pro) GT911 (shared I2C with the PCF8563 RTC).
 // The GT911 reset line (T_RST) is not routed to the MCU, so the driver relies on
-// the reset-less probe path (proven on M5Paper). Tap synthesizes CONFIRM: the
-// board has a single physical user key, so touch is the primary input. Axis
-// mapping mirrors the Pro (same panel/digitizer family) — verify at bring-up.
+// the reset-less probe path (proven on M5Paper). synthesizeConfirm is OFF: the
+// app (MappedInputManager) owns the full touch gesture set — tap-on-release =
+// Confirm, long-press = Back, swipes = page/list navigation — which requires
+// distinguishing a tap from a swipe/hold. The SDK's touch-down CONFIRM pulse
+// would fire on every gesture and defeat that, so the app routes touch itself.
+// Axis mapping mirrors the Pro (same panel/digitizer family) — verify at bring-up.
 constexpr TouchConfig LILYGO_EPD47_GT911 = {
-    TouchController::Gt911, 18,   17,    47,  PIN_UNASSIGNED, 0x5D, 0, 959, 0, 539, true, 0x14, false, true,
-    PIN_UNASSIGNED,         true, false, true};  // synthesizeConfirm, powerEnable, swapXY=true, flipX=false, flipY=true
+    TouchController::Gt911, 18,   17,    47,  PIN_UNASSIGNED, 0x5D, 0, 959, 0, 539, false, 0x14, false, true,
+    PIN_UNASSIGNED,         true, false, true};  // synthesizeConfirm=false, powerEnable, swapXY, flipX=false, flipY
 constexpr FrontlightConfig NO_FRONTLIGHT = {PIN_UNASSIGNED, 0, 0, true};
 constexpr AudioConfig NO_AUDIO = {AudioOutput::None,
                                   PIN_UNASSIGNED,
