@@ -72,8 +72,7 @@ void InputManager::begin() {
   if (BoardConfig::ACTIVE.inputStyle == BoardConfig::InputStyle::XteinkAdcLadder) {
     pinMode(BUTTON_ADC_PIN_1, INPUT);
     pinMode(BUTTON_ADC_PIN_2, INPUT);
-    pinMode(BoardConfig::ACTIVE.input.power,
-            BoardConfig::ACTIVE.input.powerActiveHigh ? INPUT_PULLDOWN : INPUT_PULLUP);
+    pinMode(BoardConfig::ACTIVE.input.power, BoardConfig::ACTIVE.input.powerActiveHigh ? INPUT_PULLDOWN : INPUT_PULLUP);
     analogSetAttenuation(ADC_11db);
     beginTouch();
     return;
@@ -106,7 +105,7 @@ uint8_t InputManager::getState() {
 
   if (BoardConfig::ACTIVE.inputStyle != BoardConfig::InputStyle::XteinkAdcLadder) {
     state = getDigitalState();
-    state |= serviceTouch();  // run the touch machine; OR any synthesized button
+    state |= serviceTouch();                    // run the touch machine; OR any synthesized button
     if (s_buttonHook) state |= s_buttonHook();  // board buttons (e.g. I2C expander)
     return state;
   }
@@ -164,9 +163,7 @@ bool InputManager::popPress(uint8_t& button) {
   return xQueueReceive(_asyncQueue, &button, 0) == pdTRUE;
 }
 
-bool InputManager::isDigitalPressed(const int8_t pin) const {
-  return pin >= 0 && digitalRead(pin) == LOW;
-}
+bool InputManager::isDigitalPressed(const int8_t pin) const { return pin >= 0 && digitalRead(pin) == LOW; }
 
 uint8_t InputManager::getDigitalState() const {
   uint8_t state = 0;
@@ -251,7 +248,7 @@ void InputManager::update() {
 
   pressedEvents = 0;
   releasedEvents = 0;
-  touchPressedEvent = false;   // one-shot touch coord events, cleared each update()
+  touchPressedEvent = false;  // one-shot touch coord events, cleared each update()
   touchReleasedEvent = false;
   touchHomeKeyEvent = false;
 
@@ -275,25 +272,15 @@ void InputManager::update() {
   }
 }
 
-bool InputManager::isPressed(const uint8_t buttonIndex) const {
-  return currentState & (1 << buttonIndex);
-}
+bool InputManager::isPressed(const uint8_t buttonIndex) const { return currentState & (1 << buttonIndex); }
 
-bool InputManager::wasPressed(const uint8_t buttonIndex) const {
-  return pressedEvents & (1 << buttonIndex);
-}
+bool InputManager::wasPressed(const uint8_t buttonIndex) const { return pressedEvents & (1 << buttonIndex); }
 
-bool InputManager::wasAnyPressed() const {
-  return pressedEvents > 0;
-}
+bool InputManager::wasAnyPressed() const { return pressedEvents > 0; }
 
-bool InputManager::wasReleased(const uint8_t buttonIndex) const {
-  return releasedEvents & (1 << buttonIndex);
-}
+bool InputManager::wasReleased(const uint8_t buttonIndex) const { return releasedEvents & (1 << buttonIndex); }
 
-bool InputManager::wasAnyReleased() const {
-  return releasedEvents > 0;
-}
+bool InputManager::wasAnyReleased() const { return releasedEvents > 0; }
 
 unsigned long InputManager::getHeldTime() const {
   // Still hold a button
@@ -319,9 +306,7 @@ const char* InputManager::getButtonName(const uint8_t buttonIndex) {
   return "Unknown";
 }
 
-bool InputManager::isPowerButtonPressed() const {
-  return isPressed(BTN_POWER);
-}
+bool InputManager::isPowerButtonPressed() const { return isPressed(BTN_POWER); }
 
 // ============================================================================
 // Capacitive touch
@@ -491,9 +476,12 @@ uint8_t InputManager::serviceTouch() {
     pollGt911(now);
   } else {
     updateTouchFromIrq(now, 0);  // detection polls I2C; the IRQ is unused now
-    // Synthesized confirm tracks an actually-detected press, not the IRQ line.
-    if (touchPressedEvent) touchIrqPulseUntil = now + TOUCH_IRQ_PULSE_MS;
   }
+
+  // Synthesized confirm tracks an actually-detected press (either controller),
+  // not the IRQ line. Both pollGt911 and updateTouchFromIrq set touchPressedEvent
+  // on the touch-down edge.
+  if (touchPressedEvent) touchIrqPulseUntil = now + TOUCH_IRQ_PULSE_MS;
 
   return (t.synthesizeConfirm && now < touchIrqPulseUntil) ? (1 << BTN_CONFIRM) : 0;
 #else
@@ -650,6 +638,21 @@ void InputManager::beginGt911() {
   // the primary-select level first, then the alternate level before declaring the
   // touch controller absent.
   gt911Addr = 0;
+
+  // Boards without a routed RST (reset < 0) can't run the address-select dance
+  // above, and some GT911 panels (e.g. LilyGo T5 EPD47) boot asleep and only
+  // start ACKing once INT is driven HIGH. Wake the controller before probing —
+  // this matches the vendor LilyGo-EPD47 touch example. No-op when INT is
+  // unrouted, and harmless on boards that also have a reset line (the dance
+  // below re-drives INT anyway).
+  if (t.reset < 0 && t.irq >= 0) {
+    pinMode(t.irq, OUTPUT);
+    digitalWrite(t.irq, HIGH);
+    delay(10);
+    pinMode(t.irq, INPUT);
+    delay(10);
+  }
+
   resetWithIntLevel(LOW);
   if (!probeCandidates()) {
     resetWithIntLevel(HIGH);
