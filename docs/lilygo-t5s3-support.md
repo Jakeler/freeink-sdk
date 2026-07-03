@@ -9,6 +9,10 @@ single-chip drivers (SSD1677/UC8253/ED2208).
 Reference port: [ShallowGreen123/t5s3-reader](https://github.com/ShallowGreen123/t5s3-reader),
 whose `HalDisplay` delegates to the SDK's `EInkDisplay`/`LgfxEpdDriver`.
 
+For the **non-Pro** LilyGo T5 ePaper 4.7 S3 (v2.4, 74HCT4094 shift register
+instead of the PMIC/expander), see
+[lilygo-t5-epd47-v24.md](lilygo-t5-epd47-v24.md).
+
 ## Display
 
 `LgfxEpdDriver` wraps **LovyanGFX's `Panel_EPD`/`Bus_EPD`** (bundled in
