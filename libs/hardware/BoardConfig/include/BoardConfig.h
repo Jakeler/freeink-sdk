@@ -108,12 +108,22 @@
 #else
 #define FREEINK_DRIVER_UC8253_MURPHY 0
 #endif
-// LilyGo T5 S3 (Pro and non-Pro EPD47 v2.4): raw-parallel ED047TC1 via LovyanGFX
-// (M5GFX). External-bus driver.
-#if FREEINK_DEVICE_LILYGO || FREEINK_DEVICE_LILYGO_EPD47
+// LilyGo T5 S3 Pro: raw-parallel ED047TC1 via LovyanGFX (M5GFX). External-bus
+// driver (direct GPIO control lines; the Pro's PMIC rails come from board hooks).
+#if FREEINK_DEVICE_LILYGO
 #define FREEINK_DRIVER_LGFX_EPD 1
 #else
 #define FREEINK_DRIVER_LGFX_EPD 0
+#endif
+// LilyGo T5 ePaper 4.7 S3 v2.4 (non-Pro): same ED047TC1 glass, but the row latch
+// (LE), frame start (STV), MODE/OE and the power rails all sit behind a 74HCT4094
+// shift register — LovyanGFX's Bus_EPD cannot drive that, so this device wraps
+// the vendor LilyGo-EPD47 library (external-bus driver; GPL-3.0, linked only on
+// this device's env — see docs/lilygo-t5-epd47-v24.md).
+#if FREEINK_DEVICE_LILYGO_EPD47
+#define FREEINK_DRIVER_EPD47 1
+#else
+#define FREEINK_DRIVER_EPD47 0
 #endif
 // M5Paper v1.1: ED047TC1 behind an IT8951E timing controller (its own framebuffer
 // SRAM, 16-bit-word SPI with MISO reads). The driver owns its SPI end to end.
@@ -264,8 +274,10 @@ enum class InputStyle : uint8_t {
 
 // Panel controller silicon. Drivers are selected from this at begin().
 // LgfxEpd = a raw-parallel EPD with no on-glass controller, driven via LovyanGFX
-// (e.g. ED047TC1 on LilyGo T5 S3).
-enum class DisplayController : uint8_t { SSD1677, UC8253, ED2208, LgfxEpd, IT8951 };
+// (e.g. ED047TC1 on LilyGo T5 S3 Pro). Epd47 = the same panel class driven via
+// the vendor LilyGo-EPD47 library (control lines behind a 74HCT4094 shift
+// register, e.g. LilyGo T5 ePaper 4.7 S3 v2.4).
+enum class DisplayController : uint8_t { SSD1677, UC8253, ED2208, LgfxEpd, IT8951, Epd47 };
 
 // Optional capacitive touch controller.
 enum class TouchController : uint8_t { None, Chsc6x, Gt911 };
@@ -751,12 +763,13 @@ constexpr BoardProfile LILYGO_T5S3 = {
 // Same ED047TC1 960x540 raw parallel panel as the Pro, but a much simpler power
 // topology: no TPS65185 PMIC and no PCA9535 expander. An LT1945 boost + linear
 // regulators generate the waveform rails, gated by a 74HCT4094 shift register
-// (DATA=13 CLK=12 STR=0) that also holds the panel's static MODE/OE lines. The
-// v2.4 revision routes the two fast timing lines to direct GPIOs via 0R resistors
-// (LE=48, STV=45), which is what lets LovyanGFX's Bus_EPD drive this board — the
-// board-support lib (BoardT5Epd47) injects the shift-register power hooks through
-// LgfxEpdConfig::power. Earlier revisions (v2.3) keep LE/STV behind the shift
-// register and are NOT supported by this profile.
+// (DATA=13 CLK=12 STR=0) that ALSO carries the panel's row latch (LE), frame
+// start (STV), MODE and OE — verified by continuity probing on real v2.4
+// hardware (the schematic's optional 0R links routing LE/STV to GPIO48/45 are
+// not populated; those GPIOs go to the spare P4 header). Because the latch is
+// toggled through the shift register on every row, LovyanGFX's Bus_EPD cannot
+// drive this board; the profile uses the Epd47 driver, which wraps the vendor
+// LilyGo-EPD47 library (the same code path the stock demos use).
 // The single user key (GPIO21, RTC-capable) doubles as BTN_DOWN (nav-next /
 // page-forward) and BTN_POWER (hold-to-sleep + deep-sleep wake), the same
 // dual-role pattern as Sticky/M5Paper; tap synthesizes CONFIRM. GPIO0 (BOOT) is
@@ -767,15 +780,17 @@ constexpr BoardProfile LILYGO_T5_EPD47 = {
     Board::LilyGoT5Epd47,
     "lilygo_t5_epd47",
     InputStyle::DigitalButtons,
-    DisplayController::LgfxEpd,
+    DisplayController::Epd47,
     960,
     540,
     {PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED,
-     PIN_UNASSIGNED},                            // no SPI display pins: parallel bus lives in LgfxEpdConfig
+     PIN_UNASSIGNED},                            // no SPI display pins: the vendor driver owns the parallel bus
     0,                                           // displaySpiHz n/a (external bus)
     {11, 16, 15, 42, PIN_UNASSIGNED, false, 0},  // SD over SPI: SCLK11 MISO16 MOSI15 CS42
-    {PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, 21, 21,
-     false},  // KEY (GPIO21) = down + power, active-low
+    {PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, 21,
+     false},  // KEY (GPIO21) = power only (hold-to-sleep + ext1 wake). Mapping it to
+              // down as well made every press assert BTN_DOWN+BTN_POWER, tripping the
+              // screenshot combo. Paging/confirm/back come from GT911 touch instead.
     14,       // batteryAdc: GPIO14 behind a divider
     PIN_UNASSIGNED,
     2.0f,  // assumed 100k/100k divider — verify against a meter at bring-up

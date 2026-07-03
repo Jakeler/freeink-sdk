@@ -7,9 +7,17 @@
 //
 // Same ED047TC1 raw parallel panel as the T5 S3 Pro, but no TPS65185 PMIC and no
 // PCA9535 expander: an LT1945 boost + linear regulators generate the waveform
-// rails, gated by a 74HCT4094 shift register that also holds the panel's static
-// MODE/OE lines. The v2.4 revision routes LE and STV to direct GPIOs via 0R
-// resistors (v2.3 keeps them behind the shift register and is not supported).
+// rails, gated by a 74HCT4094 shift register that ALSO carries the panel's row
+// latch (LE), frame start (STV) and MODE/OE lines.
+//
+// STOCK boards use the Epd47 driver (vendor LilyGo-EPD47 library) and need
+// nothing from this lib. The v2.4 schematic shows optional 0R links routing LE
+// to GPIO48 and STV to GPIO45, but continuity probing on real v2.4 hardware
+// found them NOT populated (those GPIOs go to the spare P4 header). This lib is
+// the config for boards MODDED with those bridges (shift-register LE/STV route
+// cut, GPIO 0Rs stuffed), which lets LovyanGFX's Bus_EPD drive the panel via
+// LgfxEpdDriver: build with -DFREEINK_LGFX_EPD_CONFIG=lilygoT5Epd47LgfxConfig
+// and this lib in lib_deps, instead of -DFREEINK_DEVICE_LILYGO_EPD47's default.
 
 #define T5EPD47_WIDTH 960
 #define T5EPD47_HEIGHT 540

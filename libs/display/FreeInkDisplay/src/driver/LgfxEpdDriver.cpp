@@ -300,21 +300,10 @@ void LgfxEpdDriver::deepSleep(EpdBus& bus) {
 // `const LgfxEpdConfig& yourConfig();` in namespace freeink and builds with
 // -DFREEINK_LGFX_EPD_CONFIG=yourConfig. The SDK's LilyGo board-support library
 // provides the default config for FREEINK_DEVICE_LILYGO builds.
-#if FREEINK_DEVICE_LILYGO && FREEINK_DEVICE_LILYGO_EPD47
-// One static LgfxEpdConfig backs the driver, so the Pro and the non-Pro EPD47
-// cannot be runtime-selected within one binary the way X3/X4 are.
-#error \
-    "FreeInk: FREEINK_DEVICE_LILYGO and FREEINK_DEVICE_LILYGO_EPD47 cannot share one binary — build one env per board."
-#elif FREEINK_DEVICE_LILYGO
+#if FREEINK_DEVICE_LILYGO
 const LgfxEpdConfig& lilygoT5S3LgfxConfig();
 PanelDriver& lgfxEpdDriver() {
   static LgfxEpdDriver instance(lilygoT5S3LgfxConfig());
-  return instance;
-}
-#elif FREEINK_DEVICE_LILYGO_EPD47
-const LgfxEpdConfig& lilygoT5Epd47LgfxConfig();
-PanelDriver& lgfxEpdDriver() {
-  static LgfxEpdDriver instance(lilygoT5Epd47LgfxConfig());
   return instance;
 }
 #elif defined(FREEINK_LGFX_EPD_CONFIG)

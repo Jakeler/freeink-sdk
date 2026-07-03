@@ -1,12 +1,16 @@
-// LgfxEpdConfig for the LilyGo T5 ePaper 4.7 S3 v2.4 (non-Pro).
+// LgfxEpdConfig for a HARDWARE-MODDED LilyGo T5 ePaper 4.7 S3 v2.4 (non-Pro).
 //
-// The panel's waveform rails come from an LT1945 boost + linear regulators gated
-// by a 74HCT4094 shift register, which also holds the panel's static MODE/OE
-// lines. The hooks below bit-bang that register with the power sequence from the
-// vendor driver (LilyGo-EPD47 src/ed047tc1.c). LovyanGFX's Bus_EPD drives the
-// fast timing lines directly (v2.4 routes LE=48 / STV=45 to GPIOs via 0R); OE and
-// MODE are simply held high for the powered window, mirroring how the Pro board
-// holds them via its PCA9535 expander (see BoardT5S3/LilyGoT5S3LgfxConfig.cpp).
+// NOT used by stock boards: on stock v2.4 hardware the row latch (LE) and frame
+// start (STV) sit behind the 74HCT4094 shift register (the optional 0R links to
+// GPIO48/45 are unpopulated), and the device's default Epd47 driver drives the
+// panel through the vendor LilyGo-EPD47 library. This config applies only to
+// boards modded with those 0R bridges (SR LE/STV route cut, LE=GPIO48 /
+// STV=GPIO45 stuffed), which lets LovyanGFX's Bus_EPD drive the timing lines
+// directly. The hooks below bit-bang the shift register with the vendor power
+// sequence (LilyGo-EPD47 src/ed047tc1.c); OE and MODE are simply held high for
+// the powered window, mirroring how the Pro board holds them via its PCA9535
+// expander (see BoardT5S3/LilyGoT5S3LgfxConfig.cpp). Select it with
+// -DFREEINK_LGFX_EPD_CONFIG=lilygoT5Epd47LgfxConfig (see BoardT5Epd47Pins.h).
 
 #include <BoardT5Epd47Pins.h>
 #include <LgfxEpdConfig.h>

@@ -9,33 +9,46 @@ but with a much simpler power topology:
 - **No TPS65185 PMIC, no PCA9535 IO expander.** An LT1945 boost plus linear
   regulators generate the waveform rails (+15/−15/+22/−20 V).
 - A **74HCT4094 shift register** (DATA=GPIO13, CLK=GPIO12, STR=GPIO0) gates the
-  rails (SMPS enable, POS, NEG) and holds the panel's static control lines
-  (MODE, OE, scan direction).
-- **v2.4 revision requirement:** v2.4 routes the two fast timing lines to direct
-  GPIOs via 0R resistors — **LE→GPIO48, STV→GPIO45** — which is what lets
-  LovyanGFX's `Bus_EPD` drive this board. Earlier revisions (v2.3 and the
-  classic ESP32 T5 4.7) keep LE/STV behind the shift register, which `Bus_EPD`
-  cannot drive; they are **not supported** by this profile. Verify with a
-  continuity check (module pin IO48 → panel FPC LE, IO45 → STV) before first
-  flash.
+  rails (SMPS enable, POS, NEG) **and carries the panel's control lines** —
+  including the row latch (LE, re-pushed twice per row during a scan), frame
+  start (STV), MODE, OE, and scan direction.
+- Only the pixel path is direct: data D0–D7 = GPIO 8,1,2,3,4,5,6,7 over the S3
+  LCD peripheral, STH=40, CKH=41, and CKV=38 via RMT.
+
+**Routing note (verified by continuity probing on real v2.4 hardware):** the
+v2.4 schematic shows optional 0R links routing LE→GPIO48 / STV→GPIO45, but they
+are **not populated** on production boards — GPIO45/48 go to the unused P4
+header. LE/STV are driven through the shift register, exactly as the vendor
+demos do.
 
 ## Display
 
-`FREEINK_DEVICE_LILYGO_EPD47` derives `FREEINK_DRIVER_LGFX_EPD`, the same
-`LgfxEpdDriver` as the Pro. The board-support lib
-**`libs/hardware/BoardT5Epd47`** supplies `lilygoT5Epd47LgfxConfig()`, which the
-driver picks up automatically from the device flag. Its power hooks bit-bang the
-74HCT4094 with the vendor driver's rail sequence (from LilyGo-EPD47
-`src/ed047tc1.c`): SMPS on → ~100 µs → NEG → ~500 µs → POS → MODE/OE held high
-for the powered window. This mirrors how the Pro holds OE/MODE via its PCA9535
-(`BoardT5S3/src/LilyGoT5S3LgfxConfig.cpp`), including the dummy `pinOe`/`pinPwr`
-GPIO handed to `Bus_EPD`.
+`FREEINK_DEVICE_LILYGO_EPD47` derives `FREEINK_DRIVER_EPD47` →
+**`Epd47Driver`**, an external-bus `PanelDriver` that wraps the **vendor
+LilyGo-EPD47 library** (`epd_init` / `epd_poweron` / `epd_clear` /
+`epd_draw_image`) — the same proven code path as the stock demos, including the
+per-row shift-register latch and the rail power sequencing (no board-supplied
+power hooks needed). The driver stages frames in a 4-bpp PSRAM buffer
+(960·540/2 ≈ 259 KB):
+
+- `display()` expands the 1-bpp framebuffer (bit set = white) into the staging
+  frame; Full = 4-cycle flash clear + draw, Half = 1-cycle clear + draw, Fast =
+  flicker-free lighten+darken double draw (ghost-prone; tune at bring-up).
+- The 16-gray path combines the B/W base with the streamed LSB/MSB planes into
+  four gray nibbles (0x0/0x5/0xA/0xF) and draws after a full clear.
+
+**License:** LilyGo-EPD47 is **GPL-3.0** (the SDK is MIT). It therefore stays an
+external `lib_deps` entry of this device's env only — never vendored into the
+SDK — and distributed firmware binaries for this board are GPL-3.0 combined
+works. If that is unacceptable for a release channel, the LGPL
+[epdiy](https://github.com/vroland/epdiy) project (the library's ancestor) is
+the alternative backend to evaluate.
 
 **GPIO0 caveat:** the shift-register strobe shares GPIO0 with the BOOT button.
-The strobe idles HIGH; pressing BOOT only freezes the latch momentarily, and
-every `powerOn` re-pushes the full register state, so this is benign — but GPIO0
-must never be configured as a runtime input on this board. Flashing is
-unaffected (BOOT is sampled at reset, before the hooks run).
+The strobe idles HIGH; pressing BOOT only freezes the latch momentarily and the
+vendor driver re-pushes register state on every power/frame sequence, so this is
+benign — but GPIO0 must never be configured as a runtime input on this board.
+Flashing is unaffected (BOOT is sampled at reset).
 
 ## Peripherals
 
@@ -55,11 +68,20 @@ unaffected (BOOT is sampled at reset, before the hooks run).
 
 ## Build
 
-See `[env:lilygo_epd47]` in `platformio.sample.ini`: `-DFREEINK_DEVICE_LILYGO_EPD47=1`,
-`m5stack/M5GFX` in `lib_deps`, and `board_build.arduino.memory_type = qio_opi`
-(+`-DBOARD_HAS_PSRAM`) — the driver's 8-bit gray canvas (~518 KB) and grayscale
-planes live in PSRAM.
+See `[env:lilygo_epd47]` in `platformio.sample.ini`:
+`-DFREEINK_DEVICE_LILYGO_EPD47=1`, the LilyGo-EPD47 library in `lib_deps`
+(pinned to a commit), and `board_build.arduino.memory_type = qio_opi`
+(+`-DBOARD_HAS_PSRAM`) — the 4-bpp staging frame and grayscale planes live in
+PSRAM. The vendor library's declared dependencies (Button2, SensorLib) are
+installed by PIO but never linked (nothing includes them); its bundled zlib /
+libjpeg / font objects are likewise never pulled in by the linker.
 
-`FREEINK_DEVICE_LILYGO` (Pro) and `FREEINK_DEVICE_LILYGO_EPD47` cannot share one
-binary: a single static `LgfxEpdConfig` backs the driver, so there is no runtime
-swap the way X3/X4 share the C3 binary.
+## Modded boards (LovyanGFX path)
+
+For boards hardware-modded with the schematic's optional 0R bridges (SR LE/STV
+route cut, LE=GPIO48 / STV=GPIO45 stuffed), the **`BoardT5Epd47`** board-support
+lib provides `lilygoT5Epd47LgfxConfig()` — shift-register power hooks + the
+direct-GPIO pin map — so `LgfxEpdDriver` can drive the panel via LovyanGFX
+instead: add the lib to `lib_deps` and build with
+`-DFREEINK_LGFX_EPD_CONFIG=lilygoT5Epd47LgfxConfig` (plus M5GFX) instead of the
+device flag's default driver. Untested on real hardware.

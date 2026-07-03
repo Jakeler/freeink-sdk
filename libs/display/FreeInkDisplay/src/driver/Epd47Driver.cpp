@@ -1,0 +1,232 @@
+#include "Epd47Driver.h"
+
+#include <BoardConfig.h>
+
+#include <cstring>
+
+#if FREEINK_DRIVER_EPD47
+#include <epd_driver.h>  // vendor LilyGo-EPD47 (GPL-3.0); in lib_deps only on this device's env
+#include <esp_heap_caps.h>
+#endif
+
+namespace freeink {
+
+#if FREEINK_DRIVER_EPD47
+namespace {
+
+// 4-bpp staging frame the vendor library draws from (two pixels per byte, low
+// nibble = even x, from epd_draw_pixel), plus the two 1-bpp planes the facade
+// streams for grayscale. Allocated once in begin(); PSRAM (the staging frame
+// alone is EPD_WIDTH/2 * EPD_HEIGHT = ~259 KB).
+uint8_t* g_staging = nullptr;
+uint8_t* g_lsb = nullptr;
+uint8_t* g_msb = nullptr;
+uint16_t g_w = 0, g_h = 0, g_wb = 0;
+bool g_powered = false;
+
+// 4-bpp gray levels for the (base, lsb, msb) combination, matching the
+// LgfxEpdDriver mapping: a set base bit is white; otherwise msb/lsb pick
+// light/dark; clear is black.
+constexpr uint8_t kGrayWhite = 0xF, kGrayLight = 0xA, kGrayDark = 0x5, kGrayBlack = 0x0;
+
+// 1-bpp nibble (4 pixels, MSB = leftmost) -> two 4-bpp staging bytes with
+// bit set = white. Byte layout per epd_draw_pixel: even x in the low nibble.
+constexpr uint16_t bwNibbleToStaging(uint8_t nib) {
+  // nib bit3 = x+0, bit2 = x+1, bit1 = x+2, bit0 = x+3
+  const uint8_t byte0 = static_cast<uint8_t>(((nib & 0x8) ? 0x0F : 0) | ((nib & 0x4) ? 0xF0 : 0));  // x+0, x+1
+  const uint8_t byte1 = static_cast<uint8_t>(((nib & 0x2) ? 0x0F : 0) | ((nib & 0x1) ? 0xF0 : 0));  // x+2, x+3
+  return static_cast<uint16_t>(byte0 | (byte1 << 8));
+}
+
+constexpr auto makeBwLut() {
+  struct Lut {
+    uint16_t v[16];
+  } lut{};
+  for (uint8_t i = 0; i < 16; ++i) lut.v[i] = bwNibbleToStaging(i);
+  return lut;
+}
+constexpr auto kBwLut = makeBwLut();
+
+void ensurePower(bool on) {
+  if (on == g_powered) return;
+  if (on) {
+    epd_poweron();
+  } else {
+    epd_poweroff();
+  }
+  g_powered = on;
+}
+
+// Expand a 1-bpp B/W frame (bit set = white) into the 4-bpp staging frame.
+void fillStagingBw(const uint8_t* fb) {
+  if (!g_staging || !fb) return;
+  uint16_t* dst = reinterpret_cast<uint16_t*>(g_staging);
+  const uint32_t totalBytes = static_cast<uint32_t>(g_wb) * g_h;
+  for (uint32_t i = 0; i < totalBytes; ++i) {
+    const uint8_t b = fb[i];
+    *dst++ = kBwLut.v[b >> 4];
+    *dst++ = kBwLut.v[b & 0xF];
+  }
+}
+
+inline uint8_t grayValue(uint8_t base, uint8_t lsb, uint8_t msb, uint8_t mask) {
+  if (base & mask) return kGrayWhite;
+  const bool l = lsb & mask, m = msb & mask;
+  if (m && l) return kGrayDark;
+  if (m) return kGrayLight;
+  if (l) return kGrayDark;
+  return kGrayBlack;
+}
+
+// Combine the B/W base + buffered LSB/MSB planes into the 4-bpp staging frame.
+void fillStagingGray(const uint8_t* base) {
+  if (!g_staging || !g_lsb || !g_msb || !base) return;
+  uint8_t* dst = g_staging;
+  const uint32_t totalBytes = static_cast<uint32_t>(g_wb) * g_h;
+  for (uint32_t i = 0; i < totalBytes; ++i) {
+    const uint8_t b = base[i], l = g_lsb[i], m = g_msb[i];
+    // 8 pixels -> 4 staging bytes; even x in the low nibble.
+    for (uint8_t p = 0; p < 4; ++p) {
+      const uint8_t maskEven = 0x80 >> (2 * p);
+      const uint8_t maskOdd = 0x80 >> (2 * p + 1);
+      *dst++ = static_cast<uint8_t>(grayValue(b, l, m, maskEven) | (grayValue(b, l, m, maskOdd) << 4));
+    }
+  }
+}
+
+void drawStaging(DrawMode_t mode) { epd_draw_image(epd_full_screen(), g_staging, mode); }
+
+}  // namespace
+#endif  // FREEINK_DRIVER_EPD47
+
+PanelGeometry Epd47Driver::geometry() const {
+  const uint16_t w = BoardConfig::ACTIVE.displayWidth;
+  const uint16_t h = BoardConfig::ACTIVE.displayHeight;
+  const uint16_t wb = w / 8;
+  return {w, h, wb, static_cast<uint32_t>(wb) * h};
+}
+
+void Epd47Driver::begin(EpdBus& bus) {
+  (void)bus;
+#if FREEINK_DRIVER_EPD47
+  static bool inited = false;
+  if (!inited) {
+    epd_init();  // vendor init: shift register, LCD bus, RMT, conversion LUT
+    inited = true;
+  }
+  g_w = BoardConfig::ACTIVE.displayWidth;
+  g_h = BoardConfig::ACTIVE.displayHeight;
+  g_wb = g_w / 8;
+  const size_t stagingBytes = static_cast<size_t>(g_w / 2) * g_h;
+  const size_t planeBytes = static_cast<size_t>(g_wb) * g_h;
+  if (!g_staging) g_staging = static_cast<uint8_t*>(heap_caps_malloc(stagingBytes, MALLOC_CAP_SPIRAM));
+  if (!g_lsb) g_lsb = static_cast<uint8_t*>(heap_caps_malloc(planeBytes, MALLOC_CAP_SPIRAM));
+  if (!g_msb) g_msb = static_cast<uint8_t*>(heap_caps_malloc(planeBytes, MALLOC_CAP_SPIRAM));
+#endif
+}
+
+void Epd47Driver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, RefreshMode mode, bool turnOff) {
+  (void)bus;
+  (void)prev;
+#if FREEINK_DRIVER_EPD47
+  if (!g_staging) return;
+  fillStagingBw(fb);
+  ensurePower(true);
+  // Every vendor demo (drawImages/demo/screen_repair) flashes the area before
+  // epd_draw_image — this panel has no on-glass controller to hold a waveform
+  // history, so a draw with no preceding clear just overlays new ink on
+  // whatever was already there and never actually clears. RefreshMode only
+  // trades off how thorough that flash is (epd_clear_area_cycles(area, cycles,
+  // cycle_time) runs `cycles` rounds of 4 dark + 4 light pushes each).
+  switch (mode) {
+    case RefreshMode::Full:
+      epd_clear();  // 4 cycles @ 50us: fully deghosts before the draw
+      drawStaging(BLACK_ON_WHITE);
+      break;
+    case RefreshMode::Half:
+      epd_clear_area_cycles(epd_full_screen(), 2, 50);  // 2 cycles: solid deghost, still quick
+      drawStaging(BLACK_ON_WHITE);
+      break;
+    default:
+      // Full-length 50us pulses (not 20us): under-driven pulses leave ghost
+      // residue around glyphs that reads as low-contrast smudging. One cycle at
+      // full strength is the quickest clear that still fully deghosts.
+      epd_clear_area_cycles(epd_full_screen(), 1, 50);
+      drawStaging(BLACK_ON_WHITE);
+      break;
+  }
+  if (turnOff) ensurePower(false);
+#else
+  (void)fb;
+  (void)mode;
+  (void)turnOff;
+#endif
+}
+
+void Epd47Driver::copyGrayscaleLsb(EpdBus& bus, const uint8_t* lsb) {
+  (void)bus;
+#if FREEINK_DRIVER_EPD47
+  if (g_lsb && lsb) memcpy(g_lsb, lsb, static_cast<size_t>(g_wb) * g_h);
+#else
+  (void)lsb;
+#endif
+}
+
+void Epd47Driver::copyGrayscaleMsb(EpdBus& bus, const uint8_t* msb) {
+  (void)bus;
+#if FREEINK_DRIVER_EPD47
+  if (g_msb && msb) memcpy(g_msb, msb, static_cast<size_t>(g_wb) * g_h);
+#else
+  (void)msb;
+#endif
+}
+
+void Epd47Driver::writeGrayscalePlaneStrip(EpdBus& bus, GrayPlane plane, const uint8_t* rows, uint16_t yStart,
+                                           uint16_t numRows) {
+  (void)bus;
+#if FREEINK_DRIVER_EPD47
+  uint8_t* dstPlane = (plane == GrayPlane::Lsb) ? g_lsb : g_msb;
+  if (!dstPlane || !rows) return;
+  const uint32_t offset = static_cast<uint32_t>(yStart) * g_wb;
+  memcpy(dstPlane + offset, rows, static_cast<size_t>(numRows) * g_wb);
+#else
+  (void)plane;
+  (void)rows;
+  (void)yStart;
+  (void)numRows;
+#endif
+}
+
+void Epd47Driver::displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, const unsigned char* lut,
+                              bool factoryMode) {
+  (void)bus;
+  (void)lut;
+  (void)factoryMode;
+#if FREEINK_DRIVER_EPD47
+  if (!g_staging) return;
+  fillStagingGray(fb);  // combine base + LSB/MSB planes -> 4-level gray
+  ensurePower(true);
+  epd_clear();  // grayscale needs a clean white base
+  drawStaging(BLACK_ON_WHITE);
+  if (turnOff) ensurePower(false);
+#else
+  (void)fb;
+  (void)turnOff;
+#endif
+}
+
+void Epd47Driver::deepSleep(EpdBus& bus) {
+  (void)bus;
+#if FREEINK_DRIVER_EPD47
+  // Push the shift register all-off (rails, MODE/OE, STV) for deep sleep.
+  epd_poweroff_all();
+  g_powered = false;
+#endif
+}
+
+PanelDriver& epd47Driver() {
+  static Epd47Driver instance;
+  return instance;
+}
+
+}  // namespace freeink
