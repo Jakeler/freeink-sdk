@@ -5,6 +5,7 @@
 #include <cstring>
 
 #if FREEINK_DRIVER_EPD47
+#include <Arduino.h>     // delay() in deepSleep power sequencing
 #include <epd_driver.h>  // vendor LilyGo-EPD47 (GPL-3.0); in lib_deps only on this device's env
 #include <esp_heap_caps.h>
 #endif
@@ -52,7 +53,17 @@ void ensurePower(bool on) {
   if (on) {
     epd_poweron();
   } else {
+    // Two-step off: epd_poweroff() stages the waveform rails down gently, but
+    // its END STATE drives the 4094's power_disable + ep_scan_direction lines
+    // HIGH, which burns current in the rail-gating circuitry for as long as
+    // the latch holds it — bench-measured on real v2.4 hardware: ~46 mA extra
+    // while awake, ~12 mA even through deep sleep. epd_poweroff_all() (the
+    // all-zeros latch) fully clears it to the quiescent floor (~0.86 mA deep
+    // sleep, same as a never-powered panel). epd_poweron() rebuilds every bit
+    // it needs from the zero state, so this is safe between page turns — it's
+    // the same poweroff_all-then-poweron-again cycle the vendor demo uses.
     epd_poweroff();
+    epd_poweroff_all();
   }
   g_powered = on;
 }
@@ -155,7 +166,14 @@ void Epd47Driver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, R
       drawStaging(BLACK_ON_WHITE);
       break;
   }
-  if (turnOff) ensurePower(false);
+  // Always power the panel down, ignoring turnOff: the app-facing default is
+  // turnOffScreen=false everywhere (tuned for on-glass-controller panels where
+  // staying powered preserves controller RAM). This panel is controller-less
+  // and bistable — rails on between updates buy nothing and cost ~70 mA awake
+  // (and ~12 mA through sleep if left in the epd_poweroff() latch state);
+  // ensurePower(true) re-ramps in under a millisecond on the next draw.
+  (void)turnOff;
+  ensurePower(false);
 #else
   (void)fb;
   (void)mode;
@@ -213,7 +231,10 @@ void Epd47Driver::displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, cons
   // if ghosting appears on high-contrast page transitions.
   epd_clear_area_cycles(epd_full_screen(), 2, 50);
   drawStaging(BLACK_ON_WHITE);
-  if (turnOff) ensurePower(false);
+  // Unconditional power-down — see display() above for why turnOff is ignored
+  // on this controller-less panel.
+  (void)turnOff;
+  ensurePower(false);
 #else
   (void)fb;
   (void)turnOff;
@@ -223,9 +244,19 @@ void Epd47Driver::displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, cons
 void Epd47Driver::deepSleep(EpdBus& bus) {
   (void)bus;
 #if FREEINK_DRIVER_EPD47
-  // Push the shift register all-off (rails, MODE/OE, STV) for deep sleep.
-  epd_poweroff_all();
-  g_powered = false;
+  // End on the vendor's all-zeros latch. IMPORTANT (bench-measured on real
+  // v2.4 hardware): the epd_poweroff() end state (power_disable +
+  // ep_scan_direction lines driven HIGH by the 4094) is NOT equivalent to the
+  // all-zeros latch — it burns ~12 mA straight through deep sleep, vs
+  // ~0.86 mA for all-zeros. If the panel is somehow still powered, stage the
+  // rails down gently first; normally ensurePower(false) already left the
+  // latch at all-zeros and this is just a defensive re-latch.
+  if (g_powered) {
+    epd_poweroff();
+    g_powered = false;
+    delay(150);  // let the panel rail caps bleed before the final latch
+  }
+  epd_poweroff_all();  // vendor deep-sleep latch state (all-off, quiescent)
 #endif
 }
 
