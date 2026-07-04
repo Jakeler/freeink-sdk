@@ -90,6 +90,13 @@ class PanelDriver {
     (void)factoryMode;
     display(bus, fb, nullptr, RefreshMode::Fast, turnOff);
   }
+  // Hint for the strength of the clear/deghost the next displayGray() should
+  // use. Controller-less panels (EPD47) clear the glass themselves each grayscale
+  // draw, so this lets the app trade flash count against ghosting (Fast = a
+  // single light settle; Full = a complete deghost) and drive a periodic full
+  // refresh off its page counter. Panels with on-glass controller RAM manage
+  // their own grayscale waveform and ignore it. Consumed and reset per draw.
+  virtual void setGrayscaleRefreshMode(RefreshMode mode) { (void)mode; }
   virtual void cleanupGrayscaleBuffers(EpdBus& bus, const uint8_t* bw) { (void)bus; (void)bw; }
 
   // --- optional, controller-specific hooks (no-op by default) ---

@@ -107,6 +107,43 @@ void fillStagingGray(const uint8_t* base) {
 
 void drawStaging(DrawMode_t mode) { epd_draw_image(epd_full_screen(), g_staging, mode); }
 
+// Deghost the whole panel before a draw, trading flash count against ghosting.
+// One epd_clear_area_cycles cycle = 4 dark + 4 light pushes, i.e. the panel
+// visibly flashes to black THEN to white — read by the eye as two flashes. The
+// Fast path skips the black flush entirely (white-only settle): a single light
+// flash that clears prior ink well enough for text, leaving mild ghosting that
+// the periodic Full clear (driven off the reader's refresh-frequency counter)
+// mops up. `grayLevels` keeps a minimum full cycle for the 4-bpp grayscale draw,
+// whose LUT assumes a white-cleared glass — a white-only settle there skews the
+// gray shades, not just ghosts.
+void clearForMode(RefreshMode mode, bool grayLevels) {
+  const Rect_t full = epd_full_screen();
+  switch (mode) {
+    case RefreshMode::Full:
+      epd_clear();  // 4 cycles @ 50us: strongest deghost
+      break;
+    case RefreshMode::Half:
+      epd_clear_area_cycles(full, 1, 50);  // one black+white cycle
+      break;
+    default:  // Fast
+      if (grayLevels) {
+        epd_clear_area_cycles(full, 1, 50);  // gray needs a real white base
+      } else {
+        // Light deghost, the middle ground between a white-only settle (no flash
+        // but visible ghosting) and a full black+white cycle (Half). A few dark
+        // pushes darken the glass only partway — a brief faint-gray flash, not
+        // full black — which knocks old ink down far better than white-only;
+        // the white pushes then settle toward white before BLACK_ON_WHITE draws.
+        // Tune kDarkPushes up toward 4 for less ghosting / more flash, down to 0
+        // for the old white-only behavior.
+        constexpr int kDarkPushes = 2, kWhitePushes = 4;
+        for (int i = 0; i < kDarkPushes; ++i) epd_push_pixels(full, 50, 0);
+        for (int i = 0; i < kWhitePushes; ++i) epd_push_pixels(full, 50, 1);
+      }
+      break;
+  }
+}
+
 }  // namespace
 #endif  // FREEINK_DRIVER_EPD47
 
@@ -146,26 +183,11 @@ void Epd47Driver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, R
   // Every vendor demo (drawImages/demo/screen_repair) flashes the area before
   // epd_draw_image — this panel has no on-glass controller to hold a waveform
   // history, so a draw with no preceding clear just overlays new ink on
-  // whatever was already there and never actually clears. RefreshMode only
-  // trades off how thorough that flash is (epd_clear_area_cycles(area, cycles,
-  // cycle_time) runs `cycles` rounds of 4 dark + 4 light pushes each).
-  switch (mode) {
-    case RefreshMode::Full:
-      epd_clear();  // 4 cycles @ 50us: fully deghosts before the draw
-      drawStaging(BLACK_ON_WHITE);
-      break;
-    case RefreshMode::Half:
-      epd_clear_area_cycles(epd_full_screen(), 2, 50);  // 2 cycles: solid deghost, still quick
-      drawStaging(BLACK_ON_WHITE);
-      break;
-    default:
-      // Full-length 50us pulses (not 20us): under-driven pulses leave ghost
-      // residue around glyphs that reads as low-contrast smudging. One cycle at
-      // full strength is the quickest clear that still fully deghosts.
-      epd_clear_area_cycles(epd_full_screen(), 1, 50);
-      drawStaging(BLACK_ON_WHITE);
-      break;
-  }
+  // whatever was already there and never actually clears. RefreshMode trades off
+  // how thorough that flash is; see clearForMode (Fast = one light settle,
+  // Full = a complete deghost).
+  clearForMode(mode, /*grayLevels=*/false);
+  drawStaging(BLACK_ON_WHITE);
   // Always power the panel down, ignoring turnOff: the app-facing default is
   // turnOffScreen=false everywhere (tuned for on-glass-controller panels where
   // staying powered preserves controller RAM). This panel is controller-less
@@ -226,10 +248,13 @@ void Epd47Driver::displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, cons
   ensurePower(true);
   // Sole deghost of the page turn: grayscaleNeedsBwPrime() is false, so the app
   // skips the pre-grayscale BW panel refresh and this is the only clear before
-  // the draw. Two full-strength cycles fully deghost a whole-page change while
-  // halving the visible flashing vs epd_clear()'s 4 cycles; bump to epd_clear()
-  // if ghosting appears on high-contrast page transitions.
-  epd_clear_area_cycles(epd_full_screen(), 2, 50);
+  // the draw. Strength comes from the app's refresh-frequency cadence via
+  // setGrayscaleRefreshMode(): Fast/Half do one white+black cycle (a single
+  // deghost, half the old 2-cycle flashing) and Full runs epd_clear() to fully
+  // mop up accumulated ghosting every N pages. grayLevels=true keeps a real
+  // white base so the 4-bpp LUT renders correct shades.
+  clearForMode(_grayRefreshMode, /*grayLevels=*/true);
+  _grayRefreshMode = RefreshMode::Fast;  // consume; default back to quick
   drawStaging(BLACK_ON_WHITE);
   // Unconditional power-down — see display() above for why turnOff is ignored
   // on this controller-less panel.

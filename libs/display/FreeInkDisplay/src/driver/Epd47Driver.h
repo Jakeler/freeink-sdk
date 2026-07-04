@@ -51,6 +51,12 @@ class Epd47Driver : public PanelDriver {
   void writeGrayscalePlaneStrip(EpdBus& bus, GrayPlane plane, const uint8_t* rows, uint16_t yStart,
                                 uint16_t numRows) override;
   void displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, const unsigned char* lut, bool factoryMode) override;
+  void setGrayscaleRefreshMode(RefreshMode mode) override { _grayRefreshMode = mode; }
+
+ private:
+  // Clear strength for the next displayGray() (set by the app's refresh-frequency
+  // cadence). Defaults to Fast; consumed each grayscale draw.
+  RefreshMode _grayRefreshMode = RefreshMode::Fast;
 };
 
 PanelDriver& epd47Driver();
