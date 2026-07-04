@@ -98,6 +98,21 @@ class InputManager {
   // the screen" signal (the touch analogue of wasAnyPressed/Released) for resetting
   // idle/sleep timers and restoring CPU frequency. False on non-touch boards.
   bool wasTouchActivity() const;
+  // touchSleep() result codes. CMD_NACK/NO_CONTROLLER mean the command never
+  // reached the chip (scan may keep running) — log those. STILL_AWAKE is a
+  // false negative on GT911, not a failure (see below).
+  static constexpr uint8_t TOUCH_SLEEP_OK = 0;             // cmd ACKed, chip verified asleep (stopped ACKing)
+  static constexpr uint8_t TOUCH_SLEEP_NO_CONTROLLER = 1;  // no touch controller probed/enabled
+  static constexpr uint8_t TOUCH_SLEEP_CMD_NACK = 2;       // sleep command not ACKed
+  static constexpr uint8_t TOUCH_SLEEP_STILL_AWAKE = 3;    // cmd ACKed but chip still ACKs (expected on GT911)
+  // Put the touch controller into its low-power sleep state before MCU deep
+  // sleep (GT911: command reg 0x8040 = 0x05 halts the capacitive scan
+  // oscillator, the current sink). The re-probe verify is unreliable on GT911:
+  // a sleeping GT911 halts its scan but its I2C slave still ACKs its address, so
+  // STILL_AWAKE does NOT mean it's awake (bench-measured deep sleep hits the
+  // vendor ~480 uA floor with a STILL_AWAKE result). Wake happens at next boot:
+  // beginGt911() re-drives INT HIGH before probing.
+  uint8_t touchSleep();
   // True on the press edge of the GT911 capacitive home key (controllers without
   // one never report it). Cleared each #update().
   bool wasHomeKeyPressed() const;

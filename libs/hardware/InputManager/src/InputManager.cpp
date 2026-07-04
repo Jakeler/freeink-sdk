@@ -326,6 +326,39 @@ bool InputManager::hasTouch() const {
 #endif
 }
 
+uint8_t InputManager::touchSleep() {
+#if FREEINK_CAP_TOUCH
+  if (gt911Addr == 0) return TOUCH_SLEEP_NO_CONTROLLER;
+  // GT911 sleep sequence per datasheet: the host must drive INT LOW *before*
+  // the sleep command or it is not accepted, and INT must stay low through
+  // sleep (a LOW->HIGH edge on INT is the documented wake trigger). The caller
+  // must gpio_hold_en the INT pin low before isolating pads for deep sleep.
+  const auto& t = BoardConfig::ACTIVE.touch;
+  if (t.irq >= 0) {
+    pinMode(t.irq, OUTPUT);
+    digitalWrite(t.irq, LOW);
+    delay(5);
+  }
+  // Command register 0x8040 = 0x05 -> enter sleep (stops the scan oscillator).
+  // With no routed reset line, recovery is the INT-HIGH wake pulse that
+  // beginGt911() performs at next boot.
+  Wire.beginTransmission(gt911Addr);
+  Wire.write(0x80);
+  Wire.write(0x40);
+  Wire.write(0x05);
+  if (Wire.endTransmission() != 0) return TOUCH_SLEEP_CMD_NACK;
+  // Verify sleep actually engaged: a sleeping GT911 powers down its I2C block
+  // and stops ACKing its address, so a successful probe here means the command
+  // was ignored and the scan oscillator is still burning ~15-25 mA. (The probe
+  // itself cannot wake it — wake requires an INT LOW->HIGH edge.)
+  delay(10);
+  Wire.beginTransmission(gt911Addr);
+  return (Wire.endTransmission() == 0) ? TOUCH_SLEEP_STILL_AWAKE : TOUCH_SLEEP_OK;
+#else
+  return TOUCH_SLEEP_NO_CONTROLLER;
+#endif
+}
+
 InputManager::TouchPoint InputManager::getTouchPoint() const { return touchPoint; }
 bool InputManager::isTouchPressed() const { return touchPressed; }
 bool InputManager::wasTouchPressed() const { return touchPressedEvent; }
