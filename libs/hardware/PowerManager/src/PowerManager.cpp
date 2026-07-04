@@ -4,6 +4,9 @@
 #include <BoardConfig.h>
 #include <esp_sleep.h>
 #include <soc/soc_caps.h>
+#if SOC_PM_SUPPORT_EXT1_WAKEUP
+#include <driver/rtc_io.h>
+#endif
 
 namespace freeink {
 namespace {
@@ -40,6 +43,19 @@ bool PowerManager::armPowerButtonWakeup() {
 
   // Hold the idle level with the opposite pull so the line is defined in sleep.
   pinMode(pin, activeHigh ? INPUT_PULLDOWN : INPUT_PULLUP);
+#if SOC_PM_SUPPORT_EXT1_WAKEUP
+  // ext1 parts: the digital pad powers down in deep sleep; pin the pull in the
+  // RTC domain so the wake line stays defined even after gpio isolation.
+  if (rtc_gpio_is_valid_gpio(static_cast<gpio_num_t>(pin))) {
+    if (activeHigh) {
+      rtc_gpio_pulldown_en(static_cast<gpio_num_t>(pin));
+      rtc_gpio_pullup_dis(static_cast<gpio_num_t>(pin));
+    } else {
+      rtc_gpio_pullup_en(static_cast<gpio_num_t>(pin));
+      rtc_gpio_pulldown_dis(static_cast<gpio_num_t>(pin));
+    }
+  }
+#endif
   armWakeOnPins(1ULL << pin, /*wakeLow=*/!activeHigh);
   return true;
 }
